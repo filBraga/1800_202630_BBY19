@@ -16,6 +16,7 @@ import { onAuthReady } from "/src/authentication.js";
 import { db } from "/src/firebaseConfig.js";
 import { doc, onSnapshot, getDoc } from "firebase/firestore";
 import { setDoc, serverTimestamp } from "firebase/firestore";
+import { createBoard } from "/src/sudokuGenerator.js";
 
 // Function to fetch the signed-in user's name and display it in the UI
 function showName() {
@@ -138,13 +139,24 @@ async function seedDailyPuzzles(dateKey, difficulty) {
         return code;
     }
     console.log(`Seeding today's ${difficulty} puzzle...`);
-    await setDoc(puzzleRef, {
-        ...p,
-        code,
-        name: `Daily ${p.difficulty} Sudoku`,
-        date: dateKey,
-        last_updated: serverTimestamp(),
-    });
+    // The board is generated once, here, and stored so every player (and the
+    // history page) gets the same grid for this doc.
+    const { givens, solution } = createBoard(difficulty);
+    try {
+        await setDoc(puzzleRef, {
+            ...p,
+            code,
+            givens,
+            solution,
+            name: `Daily ${p.difficulty} Sudoku`,
+            date: dateKey,
+            last_updated: serverTimestamp(),
+        });
+    } catch (error) {
+        // Another visitor seeded this id first with a different board, so
+        // firestore.rules rejects our overwrite. Their doc wins; use it.
+        if (!(await getDoc(puzzleRef)).exists()) throw error;
+    }
     return code;
 }
 

@@ -3,7 +3,6 @@
 // Stop fires the "puzzle-solved" event; the listener below saves it.
 // Later, sudoku.js can fire the same event when the board is solved.
 import { auth, db } from "./firebaseConfig.js";
-import { onAuthReady } from "./authentication.js";
 import {
   collection,
   addDoc,
@@ -11,6 +10,7 @@ import {
   doc,
   getDoc,
   setDoc,
+  updateDoc,
   query,
   where,
   increment,
@@ -18,6 +18,7 @@ import {
 } from "firebase/firestore";
 // same module sudoku.js loads, so there's only one Bootstrap instance on the page
 import { dateKey, nextStreak } from "./streakUtils.js";
+import { getCurrentPuzzle } from "./currentPuzzle.js";
 import { Modal } from "bootstrap/dist/js/bootstrap.bundle.min.js";
 
 const display = document.getElementById("timer-display");
@@ -25,8 +26,6 @@ const startBtn = document.getElementById("timer-start");
 const pauseBtn = document.getElementById("timer-pause");
 const stopBtn = document.getElementById("timer-stop");
 const statusMsg = document.getElementById("timer-status");
-
-const difficultySelect = document.getElementById("difficulty-select");
 
 let elapsedMs = 0; // time from earlier runs (before a pause)
 let startedAt = null; // Date.now() of the current run, null when not running
@@ -65,43 +64,15 @@ stopBtn.addEventListener("click", () => {
   render();
   document.dispatchEvent(
     new CustomEvent("puzzle-solved", {
-      detail: { puzzle: "sudoku", difficulty: difficultySelect.value, seconds },
+      detail: {
+        puzzle: "sudoku",
+        // difficulty is picked on sudokuDifficulty.html; sudoku.js records the
+        // one in play for this board.
+        difficulty: getCurrentPuzzle()?.difficulty ?? "medium",
+        seconds,
+      },
     }),
   );
-});
-
-// The select stays disabled until this runs, so a slow load can't overwrite a new choice.
-onAuthReady(async (user) => {
-  try {
-    if (!user) return;
-    const userDoc = await getDoc(doc(db, "users", user.uid));
-    // const saved = userDoc.data()?.difficulty;
-    // if (saved) difficultySelect.value = saved;
-  } catch (error) {
-    // console.error("Error loading difficulty:", error);
-    // statusMsg.textContent = "Couldn't load your difficulty.";
-  } finally {
-    // difficultySelect.disabled = false;
-  }
-});
-
-difficultySelect.addEventListener("change", async () => {
-  const user = auth.currentUser;
-  if (!user) {
-    statusMsg.textContent = "Log in to save your difficulty.";
-    return;
-  }
-  try {
-    await setDoc(
-      doc(db, "users", user.uid),
-      { difficulty: difficultySelect.value },
-      { merge: true },
-    );
-    statusMsg.textContent = "";
-  } catch (error) {
-    console.error("Error saving difficulty:", error);
-    statusMsg.textContent = "Couldn't save your difficulty (check your connection or Firestore rules).";
-  }
 });
 
 document.addEventListener("puzzle-solved", async (event) => {
@@ -117,8 +88,10 @@ document.addEventListener("puzzle-solved", async (event) => {
     // Read the previous same-difficulty session before saving this one.
     // Sorted in JS so Firestore doesn't need a composite index.
     const sessionsRef = collection(db, "users", user.uid, "sessions");
+    // Only finished sessions count: started ones have no time to compare with.
     const prev = (await getDocs(query(sessionsRef, where("difficulty", "==", difficulty)))).docs
       .map((d) => d.data())
+      .filter((s) => s.solvedAt && typeof s.seconds === "number")
       .sort((a, b) => (b.solvedAt?.toMillis() ?? 0) - (a.solvedAt?.toMillis() ?? 0))[0];
     const time = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
     const diff = prev ? prev.seconds - seconds : 0;
@@ -128,12 +101,30 @@ document.addEventListener("puzzle-solved", async (event) => {
         ? `${time} - same as last time`
         : `${time} - ${Math.abs(diff)} s ${diff > 0 ? "faster" : "slower"} than last time!`;
 
-    await addDoc(sessionsRef, {
-      puzzle,
-      difficulty,
-      seconds,
-      solvedAt: serverTimestamp(),
-    });
+    // sudoku.js / difficultyPicker.js already created a session when the puzzle
+    // started: finish that one. If there isn't one (logged-out start, or this
+    // session was already finished and is being replayed) save a new session,
+    // with the board so puzzleHistory.html can reopen it.
+    const board = getCurrentPuzzle();
+    if (board?.sessionId && !board.sessionDone) {
+      await updateDoc(doc(sessionsRef, board.sessionId), {
+        seconds,
+        solvedAt: serverTimestamp(),
+      });
+      board.sessionDone = true;
+    } else {
+      await addDoc(sessionsRef, {
+        puzzle,
+        difficulty,
+        seconds,
+        solvedAt: serverTimestamp(),
+        ...(board && {
+          givens: board.givens,
+          solution: board.solution,
+          puzzleCode: board.puzzleCode,
+        }),
+      });
+    }
     const userRef = doc(db, "users", user.uid);
     const data = (await getDoc(userRef)).data() || {};
     const streak = nextStreak(data);

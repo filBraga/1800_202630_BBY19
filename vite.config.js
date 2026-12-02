@@ -16,6 +16,7 @@ export default defineConfig({
                 social: resolve(__dirname, "social.html"),
                 streak: resolve(__dirname, "streak.html"),
                 sudoku: resolve(__dirname, "sudoku.html"),
+                sudokuDifficulty: resolve(__dirname, "sudokuDifficulty.html"),
                 timeSpent: resolve(__dirname, "timeSpent.html"),
                 profile: resolve(__dirname, "profile.html"),
                 landingPage: resolve(__dirname, "landing-page.html")
