@@ -20,6 +20,10 @@ function getStatus(session) {
     return session.solvedAt ? "completed" : "started";
 }
 
+// A daily puzzle's session stores the code of the shared puzzles/{code} doc.
+// Generated puzzles (from the difficulty picker) and older sessions have none.
+const isDaily = (session) => Boolean(session.puzzleCode);
+
 // Firestore Timestamp -> JS Date (or null if the field is missing/pending).
 function toDate(timestamp) {
     return timestamp?.toDate ? timestamp.toDate() : null;
@@ -31,22 +35,50 @@ function formatSeconds(seconds) {
     return `${m}:${s}`;
 }
 
-// Used by Array.sort. Return a negative number if `a` should be listed
-// before `b`, positive if after, 0 if they're equal.
-// Sessions are plain Firestore docs: { puzzle, difficulty, seconds, solvedAt?, startedAt? }
-function compareSessions(a, b) {
-    // Newest completion first. Sessions with no completion date (started,
-    // or solvedAt not resolved yet) sort to the bottom, newest start first.
-    const solvedA = toDate(a.solvedAt)?.getTime();
-    const solvedB = toDate(b.solvedAt)?.getTime();
+// The date a session is listed under (and shows in its row): when it was
+// solved, otherwise when it was started. 0 if neither has resolved yet.
+const sessionTime = (session) =>
+    (toDate(session.solvedAt) || toDate(session.startedAt))?.getTime() ?? 0;
 
-    if (solvedA !== undefined && solvedB !== undefined) return solvedB - solvedA;
-    if (solvedA !== undefined) return -1;
-    if (solvedB !== undefined) return 1;
+// Used by Array.sort: newest first.
+const compareNewestFirst = (a, b) => sessionTime(b) - sessionTime(a);
 
-    const startedA = toDate(a.startedAt)?.getTime() ?? 0;
-    const startedB = toDate(b.startedAt)?.getTime() ?? 0;
-    return startedB - startedA;
+// Sections shown on the page, in order. Sessions whose difficulty isn't one
+// of these (older docs) go in a final "Other" section.
+const LEVELS = ["easy", "medium", "hard"];
+
+// -> [{ label, sessions }] for each non-empty section, newest first inside.
+function groupByDifficulty(sessions) {
+    const groups = Object.fromEntries([...LEVELS, "other"].map((l) => [l, []]));
+
+    for (const session of sessions) {
+        const level = (session.difficulty || "").toLowerCase();
+        groups[LEVELS.includes(level) ? level : "other"].push(session);
+    }
+
+    return Object.entries(groups)
+        .filter(([, list]) => list.length > 0)
+        .map(([level, list]) => ({
+            label: level.charAt(0).toUpperCase() + level.slice(1),
+            sessions: list.sort(compareNewestFirst),
+        }));
+}
+
+// One section: a heading plus a list-group of that difficulty's rows.
+function buildSection({ label, sessions }) {
+    const section = document.createElement("section");
+    section.className = "mb-4";
+
+    const heading = document.createElement("h3");
+    heading.className = "h5 mt-3";
+    heading.textContent = `${label} (${sessions.length})`;
+
+    const list = document.createElement("div");
+    list.className = "list-group";
+    sessions.forEach((session) => list.appendChild(buildRow(session)));
+
+    section.append(heading, list);
+    return section;
 }
 
 function buildRow(session) {
@@ -69,6 +101,14 @@ function buildRow(session) {
         badge.textContent = level.charAt(0).toUpperCase() + level.slice(1);
         title.appendChild(badge);
     }
+
+    // Daily puzzles carry the shared puzzles/{code} id; generated ones don't.
+    const kind = document.createElement("span");
+    kind.className = `badge ms-2 ${
+        isDaily(session) ? "text-bg-primary" : "text-bg-light border"
+    }`;
+    kind.textContent = isDaily(session) ? "Daily" : "Generated";
+    title.appendChild(kind);
 
     const detail = document.createElement("small");
     detail.className = "text-body-secondary";
@@ -121,8 +161,9 @@ async function displayOldPuzzles(uid) {
         }
 
         const sessions = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-        sessions.sort(compareSessions);
-        sessions.forEach((session) => container.appendChild(buildRow(session)));
+        groupByDifficulty(sessions).forEach((group) =>
+            container.appendChild(buildSection(group)),
+        );
     } catch (error) {
         console.error("Error loading old puzzles: ", error);
         container.textContent = "Couldn't load your puzzles. Please try again.";
