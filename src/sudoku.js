@@ -336,6 +336,9 @@ async function init() {
 
     setCurrentPuzzle(loaded);
     buildBoard(decodeGrid(loaded.givens), loaded);
+
+    // Board is on screen: progress.js starts the timer.
+    document.dispatchEvent(new CustomEvent("board-ready"));
 }
 
 init();
@@ -386,12 +389,47 @@ function setCellValue(cell, number) {
 
     renderCell(cell);
     scheduleSave();
+
+    // The last empty cell was just filled: check the whole board.
+    if (cells.every((c) => c.value !== null)) validate();
 }
+
+// Compare the player's board with the solved board (boardNumbers).
+// Marks wrong cells red, and on success tells progress.js to stop the timer.
+function validate() {
+    const puzzle = getCurrentPuzzle();
+    if (!puzzle?.solution) return false;
+
+    const boardNumbers = decodeGrid(puzzle.solution);
+    let correct = true;
+
+    cells.forEach((cell, i) => {
+        const expected = boardNumbers[Math.floor(i / 9)][i % 9];
+        const wrong = cell.value !== null && cell.value !== expected;
+        cell.element.classList.toggle("wrong", wrong);
+        if (cell.value !== expected) correct = false;
+    });
+
+    const status = document.getElementById("timer-status");
+    if (correct) {
+        status.textContent = "Solved! Well done.";
+        document.dispatchEvent(new CustomEvent("board-solved"));
+    } else {
+        const full = cells.every((c) => c.value !== null);
+        status.textContent = full
+            ? "Not quite, check the red cells."
+            : "No mistakes so far, keep going!";
+    }
+    return correct;
+}
+
+document.getElementById("validate-button").addEventListener("click", validate);
 
 // Erase cell
 function eraseCell(cell) {
     cell.value = null;
     cell.candidates.clear();
+    cell.element.classList.remove("wrong");
 
     renderCell(cell);
     scheduleSave();
