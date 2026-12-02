@@ -1,7 +1,8 @@
 // src/progress.js
-// Puzzle timer (Start / Pause / Stop) + saving solve time to Firestore.
-// Stop fires the "puzzle-solved" event; the listener below saves it.
-// Later, sudoku.js can fire the same event when the board is solved.
+// Puzzle timer + saving solve time to Firestore.
+// sudoku.js fires "board-ready" once the board is on screen (the timer starts)
+// and "board-solved" when it matches the solution (the timer stops and fires
+// "puzzle-solved"; the listener below saves it).
 import { auth, db } from "./firebaseConfig.js";
 import {
   collection,
@@ -22,44 +23,32 @@ import { getCurrentPuzzle } from "./currentPuzzle.js";
 import { Modal } from "bootstrap/dist/js/bootstrap.bundle.min.js";
 
 const display = document.getElementById("timer-display");
-const startBtn = document.getElementById("timer-start");
-const pauseBtn = document.getElementById("timer-pause");
-const stopBtn = document.getElementById("timer-stop");
 const statusMsg = document.getElementById("timer-status");
 
-let elapsedMs = 0; // time from earlier runs (before a pause)
-let startedAt = null; // Date.now() of the current run, null when not running
+let startedAt = null; // Date.now() when the board appeared, null when not running
+let finalSeconds = 0; // time shown after the puzzle is solved
 let tick = null;
 
 const totalSeconds = () =>
-  Math.floor((elapsedMs + (startedAt ? Date.now() - startedAt : 0)) / 1000);
+  startedAt ? Math.floor((Date.now() - startedAt) / 1000) : finalSeconds;
 
 function render() {
   const s = totalSeconds();
   display.textContent = `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
-  startBtn.disabled = startedAt !== null;
-  pauseBtn.disabled = startedAt === null;
-  stopBtn.disabled = s === 0 && startedAt === null;
 }
 
-startBtn.addEventListener("click", () => {
+function startTimer() {
   startedAt = Date.now();
   tick = setInterval(render, 250);
   statusMsg.textContent = "";
   render();
-});
+}
 
-pauseBtn.addEventListener("click", () => {
-  elapsedMs += Date.now() - startedAt;
-  startedAt = null;
-  clearInterval(tick);
-  render();
-});
-
-stopBtn.addEventListener("click", () => {
+function stopTimer() {
+  if (startedAt === null) return; // already solved: don't save twice
   const seconds = totalSeconds();
   clearInterval(tick);
-  elapsedMs = 0;
+  finalSeconds = seconds;
   startedAt = null;
   render();
   document.dispatchEvent(
@@ -73,7 +62,13 @@ stopBtn.addEventListener("click", () => {
       },
     }),
   );
-});
+}
+
+// sudoku.js may have shown the board before this module loaded; it calls
+// setCurrentPuzzle() right before drawing, so that means it's already up.
+if (getCurrentPuzzle()) startTimer();
+else document.addEventListener("board-ready", startTimer, { once: true });
+document.addEventListener("board-solved", stopTimer);
 
 document.addEventListener("puzzle-solved", async (event) => {
   const { puzzle, difficulty, seconds } = event.detail;
