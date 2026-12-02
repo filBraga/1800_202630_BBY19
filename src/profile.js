@@ -328,7 +328,7 @@ document
 
 // ---- Appearance: dark mode switch + colour theme ----
 // Both controls apply the new look immediately (via setTheme) and save it to
-// users/{uid}; theme.js then re-applies it on every other page at load.
+// users/{uid}; theme.js keeps a local copy that every other page paints from.
 const darkModeInput = document.getElementById("darkModeInput");
 const darkPaletteInput = document.getElementById("darkPaletteInput");
 

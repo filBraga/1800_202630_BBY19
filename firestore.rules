@@ -36,19 +36,36 @@ service cloud.firestore {
         && request.resource.data.uid == request.auth.uid;
     }
 
+    // True if d carries a playable board: "givens" and "solution" are each an
+    // 81-digit string (see src/sudokuGenerator.js; 0 = blank cell).
+    function hasBoard(d) {
+      return d.givens is string && d.givens.matches('^[0-9]{81}$')
+        && d.solution is string && d.solution.matches('^[0-9]{81}$');
+    }
+
     // Daily puzzles: main.js creates them for signed-in users; profile.js reads them.
     match /puzzles/{puzzleId} {
       allow read: if true;
 
-      // The doc id must match the puzzle's own "code" field (main.js sets both).
+      // The doc id must match the puzzle's own "code" field (main.js sets both),
+      // and the doc must carry its board so every player gets the same grid.
       allow create: if request.auth != null
-        && request.resource.data.code == puzzleId;
+        && request.resource.data.code == puzzleId
+        && hasBoard(request.resource.data);
 
-      // Two visitors can seed the same deterministic id at once (see
-      // seedDailyPuzzles in main.js), so the loser's setDoc arrives as an
-      // update. Allow it only when nothing but the timestamp changes.
-      allow update: if request.auth != null
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['last_updated']);
+      // The board is generated once and never changes afterwards. Two updates
+      // are allowed:
+      //  1. only the timestamp changes, or
+      //  2. a doc that predates stored boards (no "givens" yet) gets its board
+      //     added, once (sudoku.js backfills it). If two players race, the
+      //     loser's write is denied here and they read the winner's board.
+      allow update: if request.auth != null && (
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['last_updated'])
+        || (!('givens' in resource.data)
+            && request.resource.data.diff(resource.data).affectedKeys()
+                 .hasOnly(['last_updated', 'givens', 'solution'])
+            && hasBoard(request.resource.data))
+      );
 
       allow delete: if false;
     }

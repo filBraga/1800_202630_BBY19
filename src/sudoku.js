@@ -3,191 +3,154 @@ import "bootstrap/dist/js/bootstrap.bundle.min.js";
 import "./styles/index.css";
 import "../styles/sudoku.css";
 
-const SUDOKU_GRID_WIDTH = 9;
-const SUDOKU_GRID_HEIGHT = 9;
+import { onAuthReady } from "./authentication.js";
+import { auth, db } from "./firebaseConfig.js";
+import { doc, getDoc, updateDoc, serverTimestamp } from "firebase/firestore";
+import {
+    createSession,
+    readSession,
+    saveProgress,
+    takeStashedSession,
+} from "./sessions.js";
+import {
+    createBoard,
+    decodeGrid,
+    generateSudokuBoard,
+    isEncodedGrid,
+    isUsableBoard,
+    normalizeDifficulty,
+} from "./sudokuGenerator.js";
+import { getCurrentPuzzle, setCurrentPuzzle } from "./currentPuzzle.js";
 
-function getDifficulty() {
-    const params = new URLSearchParams(window.location.search);
-    return params.get("difficulty");
-}
+const params = new URLSearchParams(window.location.search);
+const sessionId = params.get("session"); // users/{uid}/sessions/{id} (history "Open")
+const docID = params.get("docID"); // puzzles/{code} (the daily puzzle card)
+const difficulty = normalizeDifficulty(params.get("difficulty"));
 
-const isValidPlacement = (board, row, col, num) => {
-    // Check row
-    for (let j = 0; j < SUDOKU_GRID_WIDTH; j++) {
-        if (board[row][j] === num) return false;
-    }
+// A bare sudoku.html has no difficulty to play, so send the player to the picker.
+const needsPicker = !sessionId && !docID && !difficulty;
+if (needsPicker) window.location.replace("sudokuDifficulty.html");
 
-    // Check column
-    for (let i = 0; i < SUDOKU_GRID_HEIGHT; i++) {
-        if (board[i][col] === num) return false;
-    }
+// Resolves with the signed-in user (or null) once Firebase Auth has decided.
+const waitForUser = () =>
+    new Promise((resolve) => {
+        let unsubscribe = null;
+        unsubscribe = onAuthReady((user) => {
+            unsubscribe?.();
+            resolve(user);
+        });
+    });
 
-    // Check subgrid
-    const boxWidth = Math.sqrt(SUDOKU_GRID_WIDTH);
-    const boxHeight = Math.sqrt(SUDOKU_GRID_HEIGHT);
+// Which board do we play? Returns
+//   { givens, solution, puzzleCode, difficulty, sessionId, sessionDone }.
+//   1. ?session=  -> the exact board saved on that session (history "Open",
+//                    or a puzzle just started from sudokuDifficulty.html)
+//   2. ?docID=    -> the daily puzzle. Each user keeps ONE session per day,
+//                    whose id is the daily doc's id, so their board stays the
+//                    same however many times they come back. The first visit
+//                    copies the shared board from puzzles/{docID}.
+//   3. otherwise  -> a fresh random board, not stored anywhere
+async function loadBoard() {
+    if (sessionId) {
+        // Just started from the picker: it handed us the board, no read needed.
+        const stashed = takeStashedSession(sessionId);
+        if (stashed) {
+            return {
+                givens: stashed.givens,
+                solution: stashed.solution,
+                puzzleCode: stashed.puzzleCode,
+                difficulty: normalizeDifficulty(stashed.difficulty) ?? difficulty,
+                sessionId,
+                sessionDone: false,
+            };
+        }
 
-    const boxRow = Math.floor(row / boxHeight) * boxHeight;
-    const boxCol = Math.floor(col / boxWidth) * boxWidth;
-
-    for (let i = boxRow; i < boxRow + boxHeight; i++) {
-        for (let j = boxCol; j < boxCol + boxWidth; j++) {
-            if (board[i][j] === num) return false;
+        const user = await waitForUser();
+        if (user) {
+            const session = await readSession(user.uid, sessionId);
+            if (isUsableBoard(session)) {
+                return {
+                    givens: session.givens,
+                    solution: session.solution,
+                    puzzleCode: session.puzzleCode ?? null,
+                    difficulty: normalizeDifficulty(session.difficulty) ?? difficulty,
+                    sessionId,
+                    sessionDone: Boolean(session.solvedAt),
+                    progress: session.progress,
+                    notes: session.notes,
+                };
+            }
         }
     }
 
-    return true;
-};
+    if (docID) {
+        const user = await waitForUser();
 
-const countSolutions = (board, limit = 2) => {
-    const findEmptyCell = () => {
-        for (let i = 0; i < SUDOKU_GRID_HEIGHT; i++) {
-            for (let j = 0; j < SUDOKU_GRID_WIDTH; j++) {
-                if (board[i][j] === "") {
-                    return [i, j];
-                }
+        // Already played (or started) today's puzzle: same board again.
+        if (user) {
+            const own = await readSession(user.uid, docID);
+            if (isUsableBoard(own)) {
+                return {
+                    givens: own.givens,
+                    solution: own.solution,
+                    puzzleCode: docID,
+                    difficulty: normalizeDifficulty(own.difficulty) ?? difficulty,
+                    sessionId: docID,
+                    sessionDone: Boolean(own.solvedAt),
+                    progress: own.progress,
+                    notes: own.notes,
+                };
             }
         }
 
-        return null;
+        const board = await loadSharedBoard(docID);
+        const loaded = {
+            givens: board.givens,
+            solution: board.solution,
+            puzzleCode: docID,
+            difficulty: difficulty ?? normalizeDifficulty(board.difficulty),
+            sessionId: null,
+            sessionDone: false,
+        };
+
+        if (user) {
+            try {
+                await createSession(user.uid, loaded, docID);
+                loaded.sessionId = docID;
+            } catch (error) {
+                console.error("Couldn't start a session for today's puzzle:", error);
+            }
+        }
+        return loaded;
+    }
+
+    return {
+        ...createBoard(difficulty),
+        puzzleCode: null,
+        difficulty,
+        sessionId: null,
+        sessionDone: false,
     };
+}
 
-    const emptyCell = findEmptyCell();
+// The shared board on puzzles/{code}. Older daily docs have no board yet; try
+// to store one (the rules only allow this while the doc has no givens, so if
+// another player got there first our write is denied and we read theirs).
+// If it still can't be stored we use a local one; loadBoard() then pins it to
+// this user's own session so it at least stays constant for them.
+async function loadSharedBoard(code) {
+    const ref = doc(db, "puzzles", code);
+    const stored = (await getDoc(ref)).data();
+    if (isUsableBoard(stored)) return stored;
 
-    if (!emptyCell) return 1;
-
-    const [row, col] = emptyCell;
-    let count = 0;
-
-    for (let num = 1; num <= SUDOKU_GRID_WIDTH; num++) {
-        if (isValidPlacement(board, row, col, num)) {
-            const nextBoard = board.map((r) => [...r]);
-
-            nextBoard[row][col] = num;
-
-            count += countSolutions(nextBoard, limit - count);
-
-            if (count >= limit) return count;
-        }
+    const fresh = createBoard(difficulty ?? normalizeDifficulty(stored?.difficulty));
+    try {
+        await updateDoc(ref, { ...fresh, last_updated: serverTimestamp() });
+        return fresh;
+    } catch (error) {
+        const winner = (await getDoc(ref)).data();
+        return isUsableBoard(winner) ? winner : fresh;
     }
-
-    return count;
-};
-
-const shuffle = (array, random = Math.random) =>
-    array.reduce(
-        (result, _, i) => {
-            const j = i + Math.floor(random() * (array.length - i));
-
-            const temp = result[i];
-            result[i] = result[j];
-            result[j] = temp;
-
-            return result;
-        },
-        [...array],
-    );
-
-const generatePuzzle = (board, difficulty = "medium", random = Math.random) => {
-    const percentages = {
-        easy: 0.3,
-        medium: 0.5,
-        hard: 0.7,
-    };
-
-    if (!Object.hasOwn(percentages, difficulty)) {
-        throw new Error("Invalid difficulty");
-    }
-
-    if (countSolutions(board) !== 1) {
-        throw new Error("Input board must have exactly one solution");
-    }
-
-    const puzzle = board.map((row) => [...row]);
-
-    const cells = Array.from(
-        { length: SUDOKU_GRID_WIDTH * SUDOKU_GRID_HEIGHT },
-        (_, index) => [
-            Math.floor(index / SUDOKU_GRID_WIDTH),
-            index % SUDOKU_GRID_WIDTH,
-        ],
-    );
-
-    const shuffledCells = shuffle(cells, random);
-
-    const targetRemovals = Math.floor(cells.length * percentages[difficulty]);
-
-    let removed = 0;
-
-    for (const [row, col] of shuffledCells) {
-        if (removed >= targetRemovals) break;
-
-        const originalValue = puzzle[row][col];
-
-        puzzle[row][col] = "";
-
-        if (countSolutions(puzzle) === 1) {
-            removed++;
-        } else {
-            puzzle[row][col] = originalValue;
-        }
-    }
-
-    return puzzle;
-};
-
-const isValidPuzzle = (board) => countSolutions(board) === 1;
-
-// someone make it suck less where possible
-function generateSudokuBoard() {
-    const size = 9;
-    const board = [];
-
-    // Shuffle an array randomly
-    const shuffle = (array) => {
-        for (let i = array.length - 1; i > 0; i--) {
-            const j = Math.floor(Math.random() * (i + 1));
-            [array[i], array[j]] = [array[j], array[i]];
-        }
-        return array;
-    };
-
-    // Shuffle the digits 1–9
-    const numbers = shuffle([1, 2, 3, 4, 5, 6, 7, 8, 9]);
-
-    // Shuffle the order of the 3 row groups
-    const rowGroups = shuffle([0, 1, 2]);
-
-    // Shuffle the order of the 3 column groups
-    const colGroups = shuffle([0, 1, 2]);
-
-    const rows = [];
-    const cols = [];
-
-    for (const group of rowGroups) {
-        for (const row of shuffle([0, 1, 2])) {
-            rows.push(group * 3 + row);
-        }
-    }
-
-    for (const group of colGroups) {
-        for (const col of shuffle([0, 1, 2])) {
-            cols.push(group * 3 + col);
-        }
-    }
-
-    for (let r = 0; r < size; r++) {
-        const currentRow = [];
-
-        for (let c = 0; c < size; c++) {
-            const pattern =
-                (rows[r] * 3 + Math.floor(rows[r] / 3) + cols[c]) % 9;
-            currentRow.push(numbers[pattern]);
-        }
-
-        board.push(currentRow);
-    }
-
-    return board;
 }
 
 let currentlySelected = null;
@@ -236,7 +199,7 @@ const drawGrid = (width, height) => {
     }
 };
 
-//drawGrid(SUDOKU_GRID_WIDTH, SUDOKU_GRID_HEIGHT);
+//drawGrid(9, 9);
 
 let candidateMode = false;
 let selectedCell = null;
@@ -246,51 +209,136 @@ const numberButtons = document.getElementById("numbers");
 
 // Store the state of all 81 cells
 const cells = [];
-const boardNumbers = generateSudokuBoard();
-const boardPuzzle = generatePuzzle(boardNumbers, getDifficulty());
 
-// Create Sudoku board
-for (let i = 0; i < 81; i++) {
-    const cell = document.createElement("div");
-    cell.classList.add("cell");
+// ---- Saving progress to users/{uid}/sessions/{id} ---------------------------
 
-    const actualNumber = document.createElement("span");
-    actualNumber.classList.add("actual-number");
-    actualNumber.innerText = boardPuzzle[Math.floor(i / 9)][i % 9];
+// 81-char string, row by row: the player's number, or "0" for an empty cell.
+const encodeProgress = () => cells.map((cell) => cell.value ?? 0).join("");
 
-    const candidatesContainer = document.createElement("div");
-    candidatesContainer.classList.add("candidates");
+// Flat array of 81 ints. Bit (n-1) set means pencil mark n is on in that cell.
+const encodeNotes = () =>
+    cells.map((cell) =>
+        [...cell.candidates].reduce((mask, n) => mask | (1 << (n - 1)), 0),
+    );
 
-    const candidateElements = [];
+// Put previously saved entries back on the board. Ignores anything malformed,
+// and never touches givens.
+function restoreSaved(saved) {
+    if (!isEncodedGrid(saved?.progress)) return;
 
-    // Create 9 candidate positions
-    for (let n = 1; n <= 9; n++) {
-        const candidate = document.createElement("span");
-        candidatesContainer.appendChild(candidate);
-        candidateElements.push(candidate);
+    cells.forEach((cell, i) => {
+        if (cell.given) return;
+
+        const digit = Number(saved.progress[i]);
+        cell.value = digit === 0 ? null : digit;
+
+        const mask = Array.isArray(saved.notes) ? saved.notes[i] : 0;
+        if (cell.value === null && Number.isInteger(mask)) {
+            for (let n = 1; n <= 9; n++) {
+                if (mask & (1 << (n - 1))) cell.candidates.add(n);
+            }
+        }
+
+        renderCell(cell);
+    });
+}
+
+// Write the current board to Firestore. No-ops when there's nobody to save
+// for (logged out, no session) or the puzzle is already finished.
+async function flushSave() {
+    const puzzle = getCurrentPuzzle();
+    const user = auth.currentUser;
+    if (!user || !puzzle?.sessionId || puzzle.sessionDone) return;
+
+    try {
+        await saveProgress(user.uid, puzzle.sessionId, {
+            progress: encodeProgress(),
+            notes: encodeNotes(),
+        });
+    } catch (error) {
+        console.error("Couldn't save puzzle progress:", error);
+    }
+}
+
+// Called after every change to a cell (number, pencil mark, or erase).
+function scheduleSave() {
+    // Write straight away on every change.
+    flushSave();
+}
+
+function buildBoard(boardPuzzle, saved) {
+    for (let i = 0; i < 81; i++) {
+        const given = boardPuzzle[Math.floor(i / 9)][i % 9];
+
+        const cell = document.createElement("div");
+        cell.classList.add("cell");
+
+        const actualNumber = document.createElement("span");
+        actualNumber.classList.add("actual-number");
+        actualNumber.innerText = given;
+
+        const candidatesContainer = document.createElement("div");
+        candidatesContainer.classList.add("candidates");
+
+        const candidateElements = [];
+
+        // Create 9 candidate positions
+        for (let n = 1; n <= 9; n++) {
+            const candidate = document.createElement("span");
+            candidatesContainer.appendChild(candidate);
+            candidateElements.push(candidate);
+        }
+
+        cell.appendChild(actualNumber);
+        cell.appendChild(candidatesContainer);
+
+        // Data for this cell. Givens are locked in: they carry their number as
+        // `value` so the board can be checked against the stored solution.
+        const cellData = {
+            element: cell,
+            given: given !== "",
+            value: given !== "" ? given : null,
+            candidates: new Set(),
+            actualElement: actualNumber,
+            candidateElements: candidateElements,
+        };
+
+        cells.push(cellData);
+
+        // Select cell
+        cell.addEventListener("click", () => {
+            selectCell(cellData);
+        });
+
+        board.appendChild(cell);
     }
 
-    cell.appendChild(actualNumber);
-    cell.appendChild(candidatesContainer);
-
-    // Data for this cell
-    const cellData = {
-        element: cell,
-        value: null,
-        candidates: new Set(),
-        actualElement: actualNumber,
-        candidateElements: candidateElements,
-    };
-
-    cells.push(cellData);
-
-    // Select cell
-    cell.addEventListener("click", () => {
-        selectCell(cellData);
-    });
-
-    board.appendChild(cell);
+    restoreSaved(saved);
 }
+
+async function init() {
+    if (needsPicker) return;
+
+    let loaded;
+    try {
+        loaded = await loadBoard();
+    } catch (error) {
+        // Offline or blocked by rules: still let them play a random board.
+        console.error("Couldn't load the stored puzzle, using a random one:", error);
+        loaded = {
+            ...createBoard(difficulty),
+            puzzleCode: null,
+            difficulty,
+            sessionId: null,
+            sessionDone: false,
+        };
+    }
+
+    setCurrentPuzzle(loaded);
+    buildBoard(decodeGrid(loaded.givens), loaded);
+}
+
+init();
 
 // Select a cell
 function selectCell(cellData) {
@@ -305,7 +353,7 @@ function selectCell(cellData) {
 
 // Enter a number
 function enterNumber(number) {
-    if (!selectedCell) return;
+    if (!selectedCell || selectedCell.given) return;
 
     if (candidateMode) {
         toggleCandidate(selectedCell, number);
@@ -326,6 +374,7 @@ function toggleCandidate(cell, number) {
     }
 
     renderCell(cell);
+    scheduleSave();
 }
 
 // Set actual number
@@ -336,6 +385,7 @@ function setCellValue(cell, number) {
     cell.candidates.clear();
 
     renderCell(cell);
+    scheduleSave();
 }
 
 // Erase cell
@@ -344,6 +394,7 @@ function eraseCell(cell) {
     cell.candidates.clear();
 
     renderCell(cell);
+    scheduleSave();
 }
 
 // Update cell appearance
@@ -392,7 +443,7 @@ pencilButton.addEventListener("click", () => {
 });
 
 eraseButton.addEventListener("click", () => {
-    if (!selectedCell) return;
+    if (!selectedCell || selectedCell.given) return;
 
     eraseCell(selectedCell);
 });
@@ -406,7 +457,7 @@ document.addEventListener("keydown", (event) => {
     }
 
     if (event.key === "Backspace" || event.key === "Delete") {
-        eraseCell(selectedCell);
+        if (!selectedCell.given) eraseCell(selectedCell);
     }
 
     if (event.key === "Escape") {
