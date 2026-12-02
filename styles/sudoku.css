@@ -49,6 +49,11 @@ h1 {
     background: #dcecff;
 }
 
+.cell.wrong .actual-number,
+[data-bs-theme="dark"] .cell.wrong .actual-number {
+    color: #dc3545;
+}
+
 .actual-number {
     position: absolute;
     inset: 0;
