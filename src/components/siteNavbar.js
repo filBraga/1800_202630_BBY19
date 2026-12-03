@@ -3,6 +3,7 @@ import { logoutUser } from "/src/authentication.js";
 import { onAuthReady } from "/src/authentication.js";
 // Applies the user's saved dark/light theme on every page that shows the navbar.
 import "/src/theme.js";
+import "../styles/index.css";
 
 const LINKS = [
     ["main.html", "Home"],
@@ -31,7 +32,7 @@ class SiteNavbar extends HTMLElement {
         this.innerHTML = `
       <nav class="navbar navbar-expand-lg bg-body-tertiary">
         <div class="container">
-          <a class="navbar-brand fw-semibold" href="main.html">Stop Doom</a>
+          <a class="navbar-brand fw-semibold fs-2 jolly-lodger-regular" href="main.html">Stop Doom</a>
           <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarSupportedContent"
             aria-controls="navbarSupportedContent" aria-expanded="false" aria-label="Toggle navigation">
             <span class="navbar-toggler-icon"></span>
