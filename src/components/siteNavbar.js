@@ -3,6 +3,7 @@ import { logoutUser } from "/src/authentication.js";
 import { onAuthReady } from "/src/authentication.js";
 // Applies the user's saved dark/light theme on every page that shows the navbar.
 import "/src/theme.js";
+import "/src/components/siteFooter.js";
 
 const LINKS = [
     ["main.html", "Home"],

@@ -172,3 +172,16 @@
 .play-puzzle {
   font-size: 50px
 }
+
+/* Phones */
+@media (max-width: 576px) {
+  .rules-container {
+    margin: 10px;
+  }
+
+  .streak-day {
+    width: 2rem;
+    height: 2rem;
+    line-height: 2rem;
+  }
+}

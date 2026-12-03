@@ -15,6 +15,8 @@
   <!-- <link href="https://getbootstrap.com/docs/5.3/assets/css/docs.css" rel="stylesheet" /> -->
   <script type="module" src="/src/main.js"></script>
   <script type="module" src="/src/push-notification.js"></script>
+  <link href="favicon.ico" rel="icon" />
+
 
 
   <!-- <link href="https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/css/materialdesignicons.min.css" rel="stylesheet" /> -->
@@ -29,15 +31,15 @@
 
 
   <!-- <main-content></main-content> -->
-  <div class="container-fluid bg-light text-dark p-5">
-    <div class="container bg-light p-5">
+  <div class="container-fluid bg-light text-dark p-3 p-md-5">
+    <div class="container bg-light p-3 p-md-5">
       <h1 class="display-4 text-center"><span id="greeting-goes-here"></span> <span id="name-goes-here"></span> </h1>
       <hr>
     </div>
   </div>
 
-  <div class="container-fluid bg-body text-dark p-5">
-    <div class="container px-5">
+  <div class="container-fluid bg-body text-dark p-3 p-md-5">
+    <div class="container px-md-5">
       <h1>Daily Puzzle</h1>
       <div id="puzzles-go-here" class="row">
       </div>
@@ -68,38 +70,10 @@
 
 
 
-  <div class="container">
-    <footer class="d-flex flex-wrap justify-content-between align-items-center py-3 my-4 border-top">
-      <p class="col-md-4 mb-0 text-body-secondary">© 2026 BBY19 Burnaby</p>
-      <a href="/"
-        class="col-md-4 d-flex align-items-center justify-content-center mb-3 mb-md-0 me-md-auto link-body-emphasis text-decoration-none"
-        aria-label="Bootstrap">
-        <svg class="bi me-2" width="40" height="32" aria-hidden="true">
-          <use xlink:href="#bootstrap"></use>
-        </svg>
-      </a>
-      <ul class="nav col-md-4 justify-content-end">
-        <li class="nav-item">
-          <a href="main.html" class="nav-link px-2 text-body-secondary">Home</a>
-        </li>
-        <li class="nav-item">
-          <a href="profile.html" class="nav-link px-2 text-body-secondary">Profile</a>
-        </li>
-        <li class="nav-item">
-          <a href="puzzleHistory.html" class="nav-link px-2 text-body-secondary">Puzzles</a>
-        </li>
-        <li class="nav-item">
-          <a href="landing-page.html" class="nav-link px-2 text-body-secondary">About</a>
-        </li>
-        <li class="nav-item">
-          <a href="gameRules.html" class="nav-link px-2 text-body-secondary">Game Rules</a>
-        </li>
-        <li>
-          <button id="enable-notifications" type="button">Click to receive Daily Reminders</button>
-        </li>
-      </ul>
-    </footer>
+  <div class="container text-center">
+    <button id="enable-notifications" type="button" class="btn btn-outline-secondary btn-sm">Click to receive Daily Reminders</button>
   </div>
+  <site-footer></site-footer>
 
 
 

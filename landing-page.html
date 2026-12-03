@@ -52,6 +52,10 @@
                 Stop Doom helps you swap doomscrolling for a few minutes of Sudoku every day.
             </p>
             <a href="login.html" class="btn btn-primary btn-lg px-4 mt-3 fw-bold">Get started</a>
+            <!-- Shown only when already signed in, so users skip the login form -->
+            <div id="continue" class="mt-3 d-none">
+                <a href="main.html" class="btn btn-outline-primary btn-lg px-4">Continue</a>
+            </div>
         </div>
     </div>
 
@@ -147,6 +151,14 @@
             <p class="mb-0 text-body-secondary">&copy; 2026 BBY19 Burnaby</p>
         </footer>
     </div>
+    <script type="module">
+        import { onAuthReady } from "/src/authentication.js";
+        onAuthReady((user) => {
+            const box = document.getElementById("continue");
+            box.classList.toggle("d-none", !user);
+            if (user) box.querySelector("a").textContent = "Continue as " + (user.displayName || user.email);
+        });
+    </script>
 </body>
 
 </html>
