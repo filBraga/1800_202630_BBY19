@@ -1,6 +1,7 @@
 // src/timeSpent.js
-// Fills timeSpent.html with today's puzzle time, a 7-day bar chart (both from
-// the last 7 days of sessions) and the all-time total (users/{uid}.totalPuzzleSeconds).
+// Fills timeSpent.html with today's puzzle time, a 7-day bar chart and the
+// all-time total. Finished puzzles count their `seconds` (all-time:
+// users/{uid}.totalPuzzleSeconds); unfinished ones count `elapsedSeconds`.
 import { db } from "./firebaseConfig.js";
 import { onAuthReady } from "./authentication.js";
 import { collection, query, where, getDocs, doc, getDoc, Timestamp } from "firebase/firestore";
@@ -20,24 +21,32 @@ onAuthReady(async (user) => {
     const start = new Date();
     start.setDate(start.getDate() - 6);
     start.setHours(0, 0, 0, 0); // midnight 6 days ago, local time -> 7 days incl. today
-    const sessions = await getDocs(
-      query(
-        collection(db, "users", user.uid, "sessions"),
-        where("solvedAt", ">=", Timestamp.fromDate(start)),
-      ),
-    );
+    const sessionsRef = collection(db, "users", user.uid, "sessions");
+    const [solved, timed] = await Promise.all([
+      getDocs(query(sessionsRef, where("solvedAt", ">=", Timestamp.fromDate(start)))),
+      // every session with saved time, any age: the all-time total needs them
+      getDocs(query(sessionsRef, where("elapsedSeconds", ">", 0))),
+    ]);
     // "YYYY-MM-DD" -> seconds, oldest day first
     const days = new Map([6, 5, 4, 3, 2, 1, 0].map((n) => [dateKey(n), 0]));
-    sessions.forEach((d) => {
-      const { solvedAt, seconds } = d.data();
-      const key = solvedAt?.toDate().toLocaleDateString("en-CA");
+    const addToDay = (timestamp, seconds) => {
+      const key = timestamp?.toDate().toLocaleDateString("en-CA");
       if (days.has(key)) days.set(key, days.get(key) + (seconds || 0));
+    };
+    solved.forEach((d) => addToDay(d.data().solvedAt, d.data().seconds));
+    let unfinishedSeconds = 0;
+    timed.forEach((d) => {
+      const session = d.data();
+      if (session.solvedAt) return; // finished: already counted by `seconds`
+      unfinishedSeconds += session.elapsedSeconds;
+      // sessions saved before elapsedAt existed fall back to older timestamps
+      addToDay(session.elapsedAt || session.lastSavedAt || session.startedAt, session.elapsedSeconds);
     });
     todayEl.textContent = format(days.get(dateKey()));
     renderChart(days);
 
     const userDoc = await getDoc(doc(db, "users", user.uid));
-    totalEl.textContent = format(userDoc.data()?.totalPuzzleSeconds || 0);
+    totalEl.textContent = format((userDoc.data()?.totalPuzzleSeconds || 0) + unfinishedSeconds);
   } catch (error) {
     console.error("Error loading time spent:", error);
     todayEl.textContent = "--";

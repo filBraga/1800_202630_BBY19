@@ -37,8 +37,49 @@ function render() {
   display.textContent = `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 }
 
+// ---- Keeping the time of an unfinished puzzle --------------------------------
+// Saved as `elapsedSeconds` on the session. `seconds` + `solvedAt` still mean
+// "finished", so streak / social are unaffected; timeSpent.js reads both.
+const SAVE_EVERY_MS = 15000;
+const backupKey = (uid, sessionId) => `elapsed:${uid}:${sessionId}`;
+
+// Time already spent on this puzzle. The localStorage copy covers a Firestore
+// write that the browser cancelled because the page was closing.
+function resumedSeconds() {
+  const board = getCurrentPuzzle();
+  if (!board?.sessionId || board.sessionDone) return 0;
+  let backup = 0;
+  const user = auth.currentUser;
+  try {
+    if (user) backup = Number(localStorage.getItem(backupKey(user.uid, board.sessionId))) || 0;
+  } catch {
+    // storage blocked: use the Firestore value
+  }
+  return Math.max(board.elapsedSeconds || 0, backup);
+}
+
+async function saveElapsed() {
+  const board = getCurrentPuzzle();
+  const user = auth.currentUser;
+  if (startedAt === null || !user || !board?.sessionId || board.sessionDone) return;
+  const elapsedSeconds = totalSeconds();
+  try {
+    localStorage.setItem(backupKey(user.uid, board.sessionId), elapsedSeconds);
+  } catch {
+    // storage blocked or full: Firestore is still tried below
+  }
+  try {
+    await updateDoc(doc(db, "users", user.uid, "sessions", board.sessionId), {
+      elapsedSeconds,
+      elapsedAt: serverTimestamp(), // which day timeSpent.js counts it on
+    });
+  } catch (error) {
+    console.error("Error saving elapsed time:", error);
+  }
+}
+
 function startTimer() {
-  startedAt = Date.now();
+  startedAt = Date.now() - resumedSeconds() * 1000; // carry on where they left off
   tick = setInterval(render, 250);
   statusMsg.textContent = "";
   render();
@@ -69,6 +110,13 @@ function stopTimer() {
 if (getCurrentPuzzle()) startTimer();
 else document.addEventListener("board-ready", startTimer, { once: true });
 document.addEventListener("board-solved", stopTimer);
+
+// Save while playing and on the way out (saveElapsed does nothing once solved).
+setInterval(saveElapsed, SAVE_EVERY_MS);
+window.addEventListener("pagehide", saveElapsed);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") saveElapsed();
+});
 
 document.addEventListener("puzzle-solved", async (event) => {
   const { puzzle, difficulty, seconds } = event.detail;

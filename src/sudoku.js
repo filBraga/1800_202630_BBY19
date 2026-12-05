@@ -76,6 +76,7 @@ async function loadBoard() {
                     difficulty: normalizeDifficulty(session.difficulty) ?? difficulty,
                     sessionId,
                     sessionDone: Boolean(session.solvedAt),
+                    elapsedSeconds: session.elapsedSeconds,
                     progress: session.progress,
                     notes: session.notes,
                 };
@@ -97,6 +98,7 @@ async function loadBoard() {
                     difficulty: normalizeDifficulty(own.difficulty) ?? difficulty,
                     sessionId: docID,
                     sessionDone: Boolean(own.solvedAt),
+                    elapsedSeconds: own.elapsedSeconds,
                     progress: own.progress,
                     notes: own.notes,
                 };
